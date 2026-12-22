@@ -168,8 +168,36 @@ def _check_first_last(obj: Atspi.Accessible) -> str | None:
 # Focus change hook
 # ---------------------------------------------------------------------------
 
-def _patched_set_locus_of_focus(self, event, obj, notify_script=True, force=False):
-    """Wrapper around FocusManager.set_locus_of_focus that plays theme sounds."""
+def _forwarded(name, position, args, kwargs, default=None):
+    """Read a parameter that Orca may pass positionally or by keyword.
+
+    Needed because Orca is moving its parameters behind a bare ``*``. A
+    wrapper that wants to *read* one, rather than merely pass it on, has to
+    cope with both shapes: the newer Orca sends it as a keyword, the older
+    one still sends it positionally from existing call sites.
+    """
+    if name in kwargs:
+        return kwargs[name]
+    if len(args) > position:
+        return args[position]
+    return default
+
+
+def _patched_set_locus_of_focus(self, event, obj, *args, **kwargs):
+    """Wrapper around FocusManager.set_locus_of_focus that plays theme sounds.
+
+    Everything after ``obj`` is taken and forwarded blind, deliberately.
+    Orca's signature here moves: it was
+    ``(event, obj, notify_script=True, force=False)`` with those two
+    positional, and upstream has since put a bare ``*`` in front of them and
+    added keyword-only ``caret_offset`` and ``root``, which the web script
+    passes. Naming them breaks twice over -- a TypeError on ``caret_offset``
+    from the newer Orca, and another on the positional ``False`` that the
+    older one still passes from a dozen call sites.
+
+    This is not cosmetic. A TypeError raised here takes out *every focus
+    change*, so the screen reader stops following focus altogether.
+    """
     global _sound_played_for_focus
     _sound_played_for_focus = False
 
@@ -216,7 +244,7 @@ def _patched_set_locus_of_focus(self, event, obj, notify_script=True, force=Fals
                                           volume=_config.volume)
                         _sound_played_for_focus = True
 
-    _orig_set_locus(self, event, obj, notify_script, force)
+    return _orig_set_locus(self, event, obj, *args, **kwargs)
 
 
 # ---------------------------------------------------------------------------
@@ -271,9 +299,13 @@ def _patched_web_generate_accessible_role(self, obj, **args):
 # Window change hook
 # ---------------------------------------------------------------------------
 
-def _patched_set_active_window(self, frame, app=None, set_window_as_focus=False,
-                               notify_script=False):
-    """Wrapper around FocusManager.set_active_window that plays a sound."""
+def _patched_set_active_window(self, frame, *args, **kwargs):
+    """Wrapper around FocusManager.set_active_window that plays a sound.
+
+    Takes everything after ``frame`` blind: upstream has put a bare ``*``
+    in front of ``set_window_as_focus`` and ``notify_script``, so naming
+    them and forwarding them positionally raises TypeError.
+    """
     global _sound_played_for_focus
     old_window = self._window
     is_new_window = frame is not None and frame != old_window
@@ -294,7 +326,7 @@ def _patched_set_active_window(self, frame, app=None, set_window_as_focus=False,
                     get_overlay_player().play(path, volume=_config.volume)
                     _sound_played_for_focus = True
 
-    _orig_set_active_window(self, frame, app, set_window_as_focus, notify_script)
+    return _orig_set_active_window(self, frame, *args, **kwargs)
 
 
 # ---------------------------------------------------------------------------
@@ -497,18 +529,22 @@ def _play_mode_sound(mode_key: str) -> None:
         get_overlay_player().play(path, volume=_config.volume)
 
 
-def _patched_set_presentation_mode(self, script, use_focus_mode, obj=None,
-                                   document=None, notify_user=True):
-    """Wrapper around DocumentPresenter._set_presentation_mode."""
+def _patched_set_presentation_mode(self, script, *args, **kwargs):
+    """Wrapper around DocumentPresenter._set_presentation_mode.
+
+    This one both forwards and reads: the sound played depends on whether
+    focus mode is being turned on. Upstream now declares ``use_focus_mode``
+    keyword-only (and required), while the older Orca passes it
+    positionally, so it is read through ``_forwarded`` and the arguments go
+    on untouched. ``document`` is new upstream and was not accepted here at
+    all, which on its own was a TypeError waiting to happen.
+    """
+    use_focus_mode = _forwarded("use_focus_mode", 0, args, kwargs, False)
     if _should_suppress_mode_speech():
         with _mute_present_message(None):
-            result = _orig_set_presentation_mode(
-                self, script, use_focus_mode, obj, document, notify_user,
-            )
+            result = _orig_set_presentation_mode(self, script, *args, **kwargs)
     else:
-        result = _orig_set_presentation_mode(
-            self, script, use_focus_mode, obj, document, notify_user,
-        )
+        result = _orig_set_presentation_mode(self, script, *args, **kwargs)
 
     if result:
         if use_focus_mode:
@@ -602,18 +638,26 @@ def _unwrap_sticky_commands() -> None:
             _log.warning("AudioThemes: could not restore a sticky command: %s", error)
 
 
-def _patched_enable_sticky_focus(self, script, event=None, notify_user=True):
-    """Wrapper around DocumentPresenter.enable_sticky_focus_mode."""
+def _patched_enable_sticky_focus(self, script, *args, **kwargs):
+    """Wrapper around DocumentPresenter.enable_sticky_focus_mode.
+
+    ``notify_user`` is keyword-only upstream now, so it is forwarded rather
+    than named.
+    """
     return _announce_sticky(
-        lambda: _orig_enable_sticky_focus(self, script, event, notify_user),
+        lambda: _orig_enable_sticky_focus(self, script, *args, **kwargs),
         "focus_mode_sticky",
     )
 
 
-def _patched_enable_sticky_browse(self, script, event=None, notify_user=True):
-    """Wrapper around DocumentPresenter.enable_sticky_browse_mode."""
+def _patched_enable_sticky_browse(self, script, *args, **kwargs):
+    """Wrapper around DocumentPresenter.enable_sticky_browse_mode.
+
+    ``notify_user`` is keyword-only upstream now, so it is forwarded rather
+    than named.
+    """
     return _announce_sticky(
-        lambda: _orig_enable_sticky_browse(self, script, event, notify_user),
+        lambda: _orig_enable_sticky_browse(self, script, *args, **kwargs),
         "browse_mode_sticky",
     )
 

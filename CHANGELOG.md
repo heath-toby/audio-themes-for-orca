@@ -1,5 +1,38 @@
 # Changelog
 
+
+## 2.0.2
+
+**Four patched Orca methods would have raised TypeError on the next Orca
+upgrade.** Orca has been putting a bare `*` in front of its parameters, making
+them keyword-only, and adding new ones. These four have all moved:
+
+1. `FocusManager.set_locus_of_focus` — gained keyword-only `caret_offset` and
+   `root`, which Orca's web script passes.
+2. `FocusManager.set_active_window` — `set_window_as_focus` and `notify_script`
+   are now keyword-only.
+3. `DocumentPresenter._set_presentation_mode` — `use_focus_mode` is now
+   keyword-only and required, and a new `document` argument was not accepted
+   here at all.
+4. `enable_sticky_focus_mode` / `enable_sticky_browse_mode` — `notify_user` is
+   now keyword-only.
+
+Each wrapper named the old parameters and forwarded them *positionally*, so
+against current upstream every one of them raises TypeError. For
+`set_locus_of_focus` and `set_active_window` that means **every focus change**,
+so the screen reader would stop following focus entirely rather than merely
+losing a sound.
+
+All four now take `*args, **kwargs` and forward them untouched, which holds
+against the older signature (whose callers still pass these positionally from a
+dozen sites), the newer one, and whatever is added next. Where a wrapper needs
+to *read* one -- `_set_presentation_mode` chooses its sound by
+`use_focus_mode` -- it is read through a helper that copes with the argument
+arriving either way.
+
+A weekly upstream scan found the first of these. It compared positional argument
+counts, which is why it reported only one: a bare `*` does not change the count.
+
 ## 2.0.1
 
 Declares `WEBSITE`, so [Extension Updater][eu] can find this add-on's
